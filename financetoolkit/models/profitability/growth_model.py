@@ -438,6 +438,37 @@ def get_selling_and_marketing_payback_period(
     )
 
 
+def get_burn_multiple(
+    net_burn: pd.Series | pd.DataFrame,
+    net_new_revenue: pd.Series | pd.DataFrame,
+) -> pd.Series | pd.DataFrame:
+    """
+    The burn multiple of companies that use cash to grow: the cash used per unit of revenue
+    added.
+
+    A burn multiple of 2 means that a company used 2 of cash for every 1 of revenue a year it
+    added. A lower number is better.
+
+    The formula is as follows:
+
+        - Burn Multiple = Net Burn / Net New Revenue
+
+    Args:
+        net_burn (pd.Series | pd.DataFrame): The cash used over the period, a positive number
+            when cash is used.
+        net_new_revenue (pd.Series | pd.DataFrame): The change in revenue from the period before,
+            as an amount per year (times four for a change between two quarters).
+
+    Returns:
+        pd.Series | pd.DataFrame: The burn multiple, NaN where no cash is used or the revenue
+        does not grow.
+
+    References:
+    - Sacks, D. (2020). "The Burn Multiple." Craft Ventures.
+    """
+    return net_burn.where(net_burn > 0) / net_new_revenue.where(net_new_revenue > 0)
+
+
 def get_calculated_billings(
     revenue: pd.Series | pd.DataFrame,
     deferred_revenue: pd.Series | pd.DataFrame,

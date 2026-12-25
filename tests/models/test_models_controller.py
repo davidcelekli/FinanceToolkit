@@ -3097,6 +3097,68 @@ def test_the_sales_efficiency_leaves_out_quarters_that_are_not_reported():
     assert half_yearly.loc[["Magic Number", "Payback Period"]].isna().all().all()
 
 
+def test_get_burn_multiple(recorder, models_module):
+    recorder.capture(models_module.get_burn_multiple())
+    recorder.capture(models_module.get_burn_multiple(include_capital_expenditure=False))
+
+    # Microsoft in 2023, in billions: a free cash flow of 59.475 and revenue from 198.270 to
+    # 211.915. Cash comes in, so there is no multiple.
+    microsoft = models_module.get_burn_multiple().loc["MSFT"]["2023"]
+    assert microsoft["Net Burn"] == pytest.approx(-59.475e9)
+    assert microsoft["Net New Revenue"] == pytest.approx(13.645e9)
+    assert np.isnan(microsoft["Burn Multiple"])
+
+
+# Two years of quarters with a strong fourth one, each 10 above the same quarter a year earlier.
+BURN_QUARTERS = {
+    "Revenue": {"A": [100.0, 100.0, 100.0, 180.0, 110.0, 110.0, 110.0, 190.0]},
+    "Operating Cash Flow": {"A": [-30.0] * 4 + [-10.0, -20.0, -10.0, -20.0]},
+    "Free Cash Flow": {"A": [-35.0] * 4 + [-15.0, -25.0, -15.0, -25.0]},
+}
+
+
+def test_the_burn_multiple_compares_whole_years_of_quarters():
+    models = synthetic_models(BURN_QUARTERS)
+
+    # The second year uses 80 for 40 more revenue than the first (520 against 480).
+    year = models.get_burn_multiple().loc["A"]
+    assert year.loc["Burn Multiple"].dropna().to_dict() == {
+        pd.Period("2020Q4"): pytest.approx(2)
+    }
+    # Without the capital expenditure it uses 60.
+    operations = models.get_burn_multiple(include_capital_expenditure=False).loc["A"]
+    assert operations.loc["Burn Multiple"].iloc[-1] == pytest.approx(1.5)
+
+    yearly = synthetic_models(
+        {
+            row: {"A": [sum(values["A"][:4]), sum(values["A"][4:])]}
+            for row, values in BURN_QUARTERS.items()
+        },
+        quarterly=False,
+    ).get_burn_multiple()
+    assert yearly.iloc[:, -1].tolist() == pytest.approx(year.iloc[:, -1].tolist())
+
+    # Between two quarters the season dominates: 25 / (80 * 4), and none in the first quarter.
+    quarters = models.get_burn_multiple(trailing=1).loc["A"].loc["Burn Multiple"]
+    assert quarters["2020Q4"] == pytest.approx(25 / 320)
+    assert np.isnan(quarters["2020Q1"])
+
+
+def test_the_burn_multiple_leaves_out_a_quarter_that_is_not_reported():
+    models = synthetic_models(BURN_QUARTERS)
+    columns = models._income_statement.columns.delete(6)
+    models._income_statement = models._income_statement[columns]
+    models._cash_flow_statement = models._cash_flow_statement[columns]
+
+    # Without 2020Q3 the year to 2020Q4 is not complete, and the growth from 2020Q2 to 2020Q4
+    # is not taken for that of one quarter.
+    assert "Burn Multiple" not in models.get_burn_multiple().dropna(
+        how="all"
+    ).index.get_level_values(1)
+    quarters = models.get_burn_multiple(trailing=1).loc["A"].loc["Burn Multiple"]
+    assert np.isnan(quarters["2020Q4"])
+
+
 def test_get_calculated_billings(recorder, models_module):
     recorder.capture(models_module.get_calculated_billings())
     recorder.capture(models_module.get_calculated_billings(growth=True))

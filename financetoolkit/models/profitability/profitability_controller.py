@@ -1520,6 +1520,147 @@ class ProfitabilityModels:
         )
 
     @handle_errors
+    def get_burn_multiple(
+        self,
+        include_capital_expenditure: bool = True,
+        rounding: int | None = None,
+        growth: bool = False,
+        lag: int | list[int] = 1,
+        standardize: bool = False,
+        trailing: int | None = None,
+        transform: str | list[str] | None = None,
+        show_columns: str | list[str] | None = None,
+    ) -> pd.DataFrame:
+        """
+        Calculate the burn multiple of a company: how much cash it uses for every unit of revenue it adds.
+
+        The cash runway says how long the cash of a company lasts, but not what the company gets for it. The burn
+        multiple does: of two companies that use the same amount of cash, the one that adds more revenue with it has
+        the lower multiple. It takes in every cost and not only selling and marketing, so a low gross margin, a slow
+        collection of invoices or the loss of customers show in it too.
+
+        Sacks (2020) introduced the measure for startups, with the annual recurring revenue (ARR) in the denominator.
+        The financial statements do not hold the ARR, so this is a proxy that uses the total reported revenue. The
+        revenue added therefore includes one-off sales, acquisitions and currency effects, and it follows the ARR
+        with a delay, as a subscription shows in the revenue only while it is delivered. For a company whose
+        growth speeds up the multiple is higher than the one on its ARR, and the other way around.
+
+        The formula for the Burn Multiple is as follows:
+
+        - Net Burn = -Free Cash Flow
+        - Net New Revenue = (Revenue - Revenue(t-1)) * Periods per Year
+        - Burn Multiple = Net Burn / Net New Revenue
+
+        Where Revenue is that of the income statement and Free Cash Flow that of the cash flow statement over one
+        period, a year by default (the trailing four quarters on quarterly data), (t-1) is the period before, without
+        overlap, and Periods per Year is 1 for a year and 4 for a quarter. With `include_capital_expenditure=False` the
+        Operating Cash Flow takes the place of the Free Cash Flow.
+
+        A negative Net Burn means that the company brought in cash. The Burn Multiple is then NaN, as it is when the
+        revenue does not grow: there is no cash used, or nothing that it added.
+
+        Sacks (2020) calls a multiple of 2 reasonable for an early-stage startup and one of 5 terrible, and expects it
+        to go to 0 as a company matures. These are rules of thumb of a venture capital investor for startups with
+        recurring revenue, not estimated thresholds.
+
+        For more information, see the following sources:
+
+        - Sacks, D. (2020). "The Burn Multiple." Craft Ventures
+          (https://www.craftventures.com/articles/the-burn-multiple).
+
+        Also known as: net burn multiple, cash burn multiple, inverse of the Bessemer efficiency score.
+
+        Args:
+            include_capital_expenditure (bool, optional): Whether the net burn includes the capital expenditure, so
+                that it is the negative of the Free Cash Flow. Defaults to True, as the measure is about all
+                cash a company uses; the cash runway leaves it out by default.
+            rounding (int, optional): The number of decimals to round the results to. Defaults to None.
+            growth (bool, optional): Whether to calculate the growth of the values. Defaults to False.
+            lag (int | list[int], optional): The lag to use for the growth calculation. Defaults to 1.
+            standardize (bool, optional): Whether to standardize (Z-Score) the result. When
+                combined with growth=True, standardizes the growth values instead of the raw
+                values. Defaults to False.
+            trailing (int | None, optional): The number of periods to sum the cash flow and revenue over,
+                each sum of revenue compared with the one of as many periods before it. The window counts
+                calendar periods, so a period without a report makes it NaN. Defaults to None, which is 4 on
+                quarterly data (a trailing twelve months against the twelve months before) and single
+                years on yearly data. Use 1 on quarterly data for the change between two quarters.
+            transform (str | list[str] | None, optional): Time series steps applied in order, such as
+                "sma:12" (moving average), "ema:12", "std:12", "zscore:60", "percentile:120",
+                "yoy", "pct_change:3,annualize:3", "log", "diff", "cumsum" or "hp_trend" and
+                "hp_cycle" (Hodrick-Prescott), before growth. A window needs that many periods
+                of history, so the first periods can be empty. Defaults to None.
+            show_columns (str | list[str] | None): The columns to keep, a name or a list of names, matched
+                on every column level, or the rows when no column has those names (such as the line
+                items of a financial statement). Names that do not exist are logged, and when none
+                exist the result is returned in full. Defaults to None, which keeps every column.
+
+        Returns:
+            pd.DataFrame: Per ticker the Net Burn, the Net New Revenue as an amount per year and the Burn
+            Multiple.
+
+        Notes:
+        - C3.ai reported a revenue of 252.8, 266.8, 310.6, 389.1 and 250.3 million for the fiscal years 2022 to
+        2026. Its operating cash flow less the purchases of property and equipment was -186.2, -87.6, -44.4 and
+        -192.1 million for the last four. That is a burn multiple of 13.3, 2.0 and 0.6, and none for 2026, when
+        the revenue fell.
+        - The multiple becomes very large when the revenue hardly grows.
+        - Four times the change of one quarter also repeats the season: with `trailing=1` a company with a strong
+        fourth quarter looks efficient in that quarter and has no multiple in the next.
+        - The first value needs two windows of revenue: two years, or eight quarters on quarterly data unless
+        `trailing` is shorter.
+        - Related measures: the cash runway (`Toolkit.models.get_cash_runway`), the sales efficiency
+        (`Toolkit.models.get_sales_efficiency`) and the Rule of 40 (`Toolkit.models.get_rule_of_40`).
+
+        As an example:
+
+        ```python
+        from financetoolkit import Toolkit
+
+        toolkit = Toolkit(
+            ["AI", "RIVN"],
+            start_date="2022-01-01",
+            end_date="2025-12-31",
+            enforce_source="YahooFinance",
+        )
+
+        toolkit.models.get_burn_multiple()
+        ```
+        """
+        trailing, periods_per_year = self._annual_trailing(trailing)
+        window = trailing or 1
+
+        # On every calendar period, so that the shift is to the window right before this one.
+        revenue = trailing_sum(
+            self._rows(calendar_periods(self._income_statement), "Revenue"), trailing
+        )
+        cash_flow = trailing_sum(
+            self._rows(
+                self._cash_flow_statement,
+                (
+                    "Free Cash Flow"
+                    if include_capital_expenditure
+                    else "Operating Cash Flow"
+                ),
+            ),
+            trailing,
+        )
+
+        components = {}
+        components["Net Burn"] = -cash_flow
+        components["Net New Revenue"] = (
+            (revenue - revenue.shift(window, axis=1)) * periods_per_year / window
+        )
+        components["Burn Multiple"] = growth_model.get_burn_multiple(
+            net_burn=components["Net Burn"],
+            net_new_revenue=components["Net New Revenue"],
+        )
+
+        return self._finalize_components(
+            components, rounding, growth, lag, standardize, transform=transform
+        )
+
+    @handle_errors
     def get_calculated_billings(
         self,
         rounding: int | None = None,

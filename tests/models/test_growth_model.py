@@ -248,6 +248,32 @@ def test_get_selling_and_marketing_payback_period_by_hand():
     assert payback_period[1:].isna().all()
 
 
+def test_get_burn_multiple_on_reported_figures():
+    # C3.ai in thousands of dollars, from its Forms 10-K for the fiscal years 2022 to 2026.
+    revenue = pd.Series([252759, 266795, 310582, 389056, 250268])
+    operating_cash_flow = pd.Series([-86462, -115691, -62362, -41407, -190228])
+    capital_expenditure = pd.Series([3791, 70518, 25256, 3039, 1908])
+
+    burn_multiple = growth_model.get_burn_multiple(
+        capital_expenditure - operating_cash_flow, revenue.diff()
+    )
+    # 186,209 / 14,036, 87,618 / 43,787 and 44,446 / 78,474; the revenue fell in 2026.
+    assert burn_multiple[1:4].round(1).tolist() == [13.3, 2.0, 0.6]
+    assert burn_multiple[[0, 4]].isna().all()
+
+
+def test_the_burn_multiple_needs_a_burn_and_growth():
+    # The two examples of Sacks (2020): 2 and 5 million used for 1 million of new revenue.
+    net_burn = pd.Series([2.0, 5.0, 0.0, -2.0, 2.0, 2.0, -2.0])
+    net_new_revenue = pd.Series([1.0, 1.0, 1.0, 1.0, 0.0, -1.0, -1.0])
+
+    burn_multiple = growth_model.get_burn_multiple(net_burn, net_new_revenue)
+    assert burn_multiple[:2].tolist() == [2, 5]
+    # Not infinite without growth, and no multiple of 2 when cash comes in while the revenue
+    # shrinks, where the two signs cancel.
+    assert burn_multiple[2:].isna().all()
+
+
 def test_get_calculated_billings_as_companies_report_them():
     # In thousands of dollars, from the Form 10-K of Smartsheet (fiscal 2024, 2023 and 2022) and
     # Anaplan (fiscal 2022 and 2021), which publish the calculated billings with their inputs.

@@ -126,6 +126,7 @@ _MODULES = {
     ],
     "financetoolkit.models.profitability.growth_model": [
         "get_analyst_growth_forecast",
+        "get_burn_multiple",
         "get_calculated_billings",
         "get_fundamental_growth_rate",
         "get_internal_growth_rate",
@@ -291,6 +292,7 @@ __all__ = [
     "get_benford_statistics",
     "get_black_cox_default_probability",
     "get_book_value_of_equity_to_book_value_of_total_liabilities_ratio",
+    "get_burn_multiple",
     "get_calculated_billings",
     "get_cash_flow_return_on_investment",
     "get_cash_flow_to_capital",
@@ -596,6 +598,7 @@ if TYPE_CHECKING:
     )
     from financetoolkit.models.profitability.growth_model import (
         get_analyst_growth_forecast,
+        get_burn_multiple,
         get_calculated_billings,
         get_fundamental_growth_rate,
         get_internal_growth_rate,
